@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Triage de la Convergencia: Evaluación Clínica</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background: #050505; color: #E5E7EB; font-family: 'Inter', sans-serif; overflow: hidden; }
+        .conveyor-belt { border-bottom: 4px solid #FFD700; height: 180px; position: relative; background: #111; overflow: hidden; }
+        .fragment { position: absolute; top: 20px; left: -300px; width: 260px; padding: 15px; background: #1a1a1a; border: 1px solid #FFD700; border-radius: 6px; font-size: 13px; cursor: pointer; transition: left 0.1s linear; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
+        .patient-bar { height: 12px; background: #374151; width: 100%; margin-top: 10px; border-radius: 6px; }
+        .health-fill { height: 100%; background: #22c55e; transition: width 0.3s; border-radius: 6px; }
+        .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.9); z-index: 50; align-items: center; justify-content: center; }
+    </style>
+</head>
+<body class="p-6">
+
+    <header class="mb-8 flex justify-between items-center">
+        <div>
+            <h1 class="text-3xl font-bold text-yellow-400">Triage de la Convergencia</h1>
+            <p class="text-gray-400 italic">Sesión de Clasificación Clínica Finalizada</p>
+        </div>
+        <div id="stats" class="text-right">
+            <p class="text-sm">Fragmentos procesados: <span id="count">0</span> / 20</p>
+        </div>
+    </header>
+
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+        <div class="p-4 bg-gray-900 border border-gray-700 rounded">
+            <h2 class="text-yellow-400 font-bold mb-2">Salud del Paciente</h2>
+            <div class="patient-bar"><div id="health" class="health-fill" style="width: 100%"></div></div>
+        </div>
+        <div class="p-4 bg-gray-900 border border-gray-700 rounded text-center">
+            <h2 class="text-yellow-400 font-bold text-2xl" id="score">0</h2>
+            <p class="text-xs text-gray-400">Precisión Diagnóstica</p>
+        </div>
+    </div>
+
+    <div id="belt" class="conveyor-belt mb-8"></div>
+
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+        <button onclick="sort('neuro')" class="bg-blue-900 text-white p-3 rounded font-bold hover:bg-blue-800 transition">Neurobiológico</button>
+        <button onclick="sort('mnem')" class="bg-purple-900 text-white p-3 rounded font-bold hover:bg-purple-800 transition">Mnémico</button>
+        <button onclick="sort('transf')" class="bg-emerald-900 text-white p-3 rounded font-bold hover:bg-emerald-800 transition">Transferencial</button>
+        <button onclick="sort('urgencia')" class="bg-red-900 text-white p-3 rounded font-bold hover:bg-red-800 transition">Urgencia</button>
+        <button onclick="sort('ruido')" class="bg-gray-800 text-gray-400 p-3 rounded font-bold hover:bg-gray-700 transition">Ruido/Irrelevante</button>
+    </div>
+
+    <div id="feedback-modal" class="modal">
+        <div class="bg-gray-900 border-2 border-yellow-500 p-8 rounded-lg max-w-lg w-full text-white">
+            <h2 class="text-2xl font-bold text-yellow-400 mb-4">Reporte de Supervisión</h2>
+            <div id="report-content" class="mb-6 space-y-2"></div>
+            <button onclick="location.reload()" class="w-full bg-yellow-500 text-black py-2 rounded font-bold hover:bg-yellow-400">Iniciar Nueva Sesión</button>
+        </div>
+    </div>
+
+    <script>
+        const fragments = [
+            { t: "Siento palpitaciones constantes cada vez que inicio la sesión.", cat: "neuro" },
+            { t: "Recuerdo vívidamente el aroma del hospital cuando era pequeño.", cat: "mnem" },
+            { t: "Doctor, usted parece juzgarme en silencio, no confío en su neutralidad.", cat: "transf" },
+            { t: "No soporto más este vacío, siento que voy a hacer algo definitivo.", cat: "urgencia" },
+            { t: "Ayer me crucé con un vecino en el supermercado y no me saludó.", cat: "ruido" },
+            { t: "La hiperactivación amigdalina es insoportable.", cat: "neuro" },
+            { t: "Es un patrón repetitivo: siempre elijo personas que me abandonan.", cat: "mnem" },
+            { t: "El tiempo está muy húmedo, creo que va a llover.", cat: "ruido" },
+            { t: "El paciente me mira fijamente y no responde a mis preguntas.", cat: "transf" },
+            { t: "¡Necesito ayuda ahora mismo, no aguanto un segundo más!", cat: "urgencia" },
+            { t: "Mis manos tiemblan antes de tocar el picaporte.", cat: "neuro" },
+            { t: "Tengo un sueño recurrente donde todo se desmorona.", cat: "mnem" },
+            { t: "Siento que usted me está analizando, es muy incómodo.", cat: "transf" },
+            { t: "El precio del pan subió esta mañana, qué locura.", cat: "ruido" },
+            { t: "Siento que si no lavo mis manos, algo malo ocurrirá.", cat: "urgencia" },
+            { t: "La regulación del eje HPA está colapsada.", cat: "neuro" },
+            { t: "El olvido de ese nombre me persigue desde hace años.", cat: "mnem" },
+            { t: "Ayer miré una película muy aburrida.", cat: "ruido" },
+            { t: "Me cuesta mantener la mirada, siento que usted es mi padre.", cat: "transf" },
+            { t: "Ya no encuentro sentido a seguir respirando.", cat: "urgencia" }
+        ];
+
+        let score = 0;
+        let health = 100;
+        let processed = 0;
+        let activeFragments = [];
+
+        function spawnFragment() {
+            if (processed >= fragments.length) return;
+            
+            // Lógica Anti-superposición: Solo spawnea si el último elemento ya avanzó 350px
+            if (activeFragments.length > 0) {
+                const last = activeFragments[activeFragments.length - 1].el;
+                if (last.offsetLeft < 350) return;
+            }
+
+            const f = fragments[processed];
+            const el = document.createElement('div');
+            el.className = 'fragment';
+            el.innerText = f.t;
+            el.dataset.cat = f.cat;
+            document.getElementById('belt').appendChild(el);
+            
+            let pos = -300;
+            const move = setInterval(() => {
+                pos += 1.8; // Velocidad aumentada
+                el.style.left = pos + 'px';
+                if (pos > window.innerWidth) {
+                    clearInterval(move);
+                    el.remove();
+                    damagePatient();
+                    updateCount();
+                    activeFragments = activeFragments.filter(af => af.el !== el);
+                }
+            }, 30);
+            activeFragments.push({el, f, move});
+            processed++;
+        }
+
+        function sort(cat) {
+            const current = activeFragments.find(af => {
+                const left = parseInt(af.el.style.left);
+                return left > 300 && left < 600;
+            });
+            
+            if (current) {
+                if (current.f.cat === cat) {
+                    score += 100;
+                    document.getElementById('score').innerText = score;
+                } else {
+                    damagePatient();
+                }
+                clearInterval(current.move);
+                current.el.remove();
+                activeFragments = activeFragments.filter(af => af !== current);
+                updateCount();
+            }
+        }
+
+        function damagePatient() {
+            health -= 10;
+            document.getElementById('health').style.width = Math.max(0, health) + "%";
+            if (health <= 0) showReport();
+        }
+
+        function updateCount() {
+            document.getElementById('count').innerText = Math.min(processed, fragments.length);
+            if (processed >= fragments.length && activeFragments.length === 0) {
+                showReport();
+            }
+        }
+
+        function showReport() {
+            const modal = document.getElementById('feedback-modal');
+            const report = document.getElementById('report-content');
+            report.innerHTML = `
+                <p>Precisión Clínica: <b>${score / 100} / 20</b></p>
+                <p>Salud del Paciente: <b>${Math.max(0, health)}%</b></p>
+                <p class="mt-4 italic">${health > 70 ? 'Excelente capacidad de discernimiento clínico.' : 'Se requiere supervisión para mejorar la velocidad y precisión del triage.'}</p>
+            `;
+            modal.style.display = 'flex';
+        }
+
+        const spawner = setInterval(() => {
+            if (processed < fragments.length) spawnFragment();
+        }, 1200); // Intervalo también ligeramente ajustado para mayor fluidez
+    </script>
+</body>
+</html>
